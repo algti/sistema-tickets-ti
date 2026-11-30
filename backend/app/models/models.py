@@ -82,6 +82,7 @@ class User(Base):
     role = Column(Enum(UserRole), default=UserRole.user)
     is_active = Column(Boolean, default=True)
     tutorial_viewed = Column(Boolean, default=False)  # Tutorial system
+    whatsapp_number = Column(String(20), unique=True, index=True)  # Vínculo com o bot (OpenBot/WhatsApp)
     
     # Foreign Keys
     company_id = Column(Integer, ForeignKey("companies.id"))

@@ -18,6 +18,7 @@ class UserBase(BaseModel):
     full_name: str
     department: Optional[str] = None
     phone: Optional[str] = None
+    whatsapp_number: Optional[str] = None
     company_id: Optional[int] = None
 
 class UserCreate(UserBase):
@@ -29,6 +30,7 @@ class UserUpdate(BaseModel):
     full_name: Optional[str] = None
     department: Optional[str] = None
     phone: Optional[str] = None
+    whatsapp_number: Optional[str] = None
     role: Optional[UserRole] = None
     password: Optional[str] = None
     is_active: Optional[bool] = None
@@ -39,6 +41,7 @@ class ProfileUpdate(BaseModel):
     full_name: Optional[str] = None
     department: Optional[str] = None
     phone: Optional[str] = None
+    whatsapp_number: Optional[str] = None
 
 class PasswordChange(BaseModel):
     current_password: str

@@ -21,6 +21,9 @@ from app.core.config import settings
 from app.websocket.notifications import notification_service
 from app.services.email_service import email_service
 
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -338,6 +341,7 @@ async def create_ticket(
     """Create new ticket"""
     
     # Validate category exists
+    category = None
     if ticket.category_id:
         category = db.query(Category).filter(Category.id == ticket.category_id).first()
         if not category:

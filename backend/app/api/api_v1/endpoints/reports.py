@@ -44,10 +44,10 @@ async def get_technician_performance(
         User.full_name,
         User.department,
         func.count(Ticket.id).label('total_tickets'),
-        func.count(case([(Ticket.status == TicketStatus.RESOLVED, 1)])).label('resolved_tickets'),
-        func.count(case([(Ticket.status == TicketStatus.CLOSED, 1)])).label('closed_tickets'),
+        func.count(case(*[(Ticket.status == TicketStatus.RESOLVED, 1)])).label('resolved_tickets'),
+        func.count(case(*[(Ticket.status == TicketStatus.CLOSED, 1)])).label('closed_tickets'),
         func.avg(
-            case([
+            case(*[
                 (Ticket.resolved_at.isnot(None), 
                  func.extract('epoch', Ticket.resolved_at - Ticket.created_at) / 3600)
             ])
@@ -89,9 +89,9 @@ async def get_technician_performance(
         })
     
     return {
-        'period': f'{days} days',
-        'start_date': start_date.isoformat(),
-        'end_date': end_date.isoformat(),
+        'period': f'{days or 30} days',
+        'start_date': start.isoformat(),
+        'end_date': end.isoformat(),
         'technicians': performance_data
     }
 
@@ -110,14 +110,14 @@ async def get_department_metrics(
     query = db.query(
         User.department,
         func.count(Ticket.id).label('total_tickets'),
-        func.count(case([(Ticket.status == TicketStatus.OPEN, 1)])).label('open_tickets'),
-        func.count(case([(Ticket.status == TicketStatus.IN_PROGRESS, 1)])).label('in_progress_tickets'),
-        func.count(case([(Ticket.status == TicketStatus.RESOLVED, 1)])).label('resolved_tickets'),
-        func.count(case([(Ticket.status == TicketStatus.CLOSED, 1)])).label('closed_tickets'),
-        func.count(case([(Ticket.priority == TicketPriority.URGENT, 1)])).label('urgent_tickets'),
-        func.count(case([(Ticket.priority == TicketPriority.HIGH, 1)])).label('high_tickets'),
+        func.count(case(*[(Ticket.status == TicketStatus.OPEN, 1)])).label('open_tickets'),
+        func.count(case(*[(Ticket.status == TicketStatus.IN_PROGRESS, 1)])).label('in_progress_tickets'),
+        func.count(case(*[(Ticket.status == TicketStatus.RESOLVED, 1)])).label('resolved_tickets'),
+        func.count(case(*[(Ticket.status == TicketStatus.CLOSED, 1)])).label('closed_tickets'),
+        func.count(case(*[(Ticket.priority == TicketPriority.URGENT, 1)])).label('urgent_tickets'),
+        func.count(case(*[(Ticket.priority == TicketPriority.HIGH, 1)])).label('high_tickets'),
         func.avg(
-            case([
+            case(*[
                 (Ticket.resolved_at.isnot(None), 
                  func.extract('epoch', Ticket.resolved_at - Ticket.created_at) / 3600)
             ])
@@ -182,9 +182,9 @@ async def get_timeline_metrics(
     query = db.query(
         date_trunc.label('period'),
         func.count(Ticket.id).label('created_tickets'),
-        func.count(case([(Ticket.resolved_at.isnot(None), 1)])).label('resolved_tickets'),
-        func.count(case([(Ticket.status == TicketStatus.CLOSED, 1)])).label('closed_tickets'),
-        func.count(case([(Ticket.priority == TicketPriority.URGENT, 1)])).label('urgent_tickets')
+        func.count(case(*[(Ticket.resolved_at.isnot(None), 1)])).label('resolved_tickets'),
+        func.count(case(*[(Ticket.status == TicketStatus.CLOSED, 1)])).label('closed_tickets'),
+        func.count(case(*[(Ticket.priority == TicketPriority.URGENT, 1)])).label('urgent_tickets')
     ).filter(
         Ticket.created_at >= start_date,
         Ticket.created_at <= end_date
@@ -236,7 +236,7 @@ async def get_sla_analysis(
         query = db.query(
             func.count(Ticket.id).label('total_tickets'),
             func.count(
-                case([
+                case(*[
                     (and_(
                         Ticket.resolved_at.isnot(None),
                         func.extract('epoch', Ticket.resolved_at - Ticket.created_at) / 3600 <= target_hours
@@ -244,7 +244,7 @@ async def get_sla_analysis(
                 ])
             ).label('within_sla'),
             func.avg(
-                case([
+                case(*[
                     (Ticket.resolved_at.isnot(None),
                      func.extract('epoch', Ticket.resolved_at - Ticket.created_at) / 3600)
                 ])
@@ -274,7 +274,7 @@ async def get_sla_analysis(
     overall_query = db.query(
         func.count(Ticket.id).label('total_tickets'),
         func.avg(
-            case([
+            case(*[
                 (Ticket.resolved_at.isnot(None),
                  func.extract('epoch', Ticket.resolved_at - Ticket.created_at) / 3600)
             ])

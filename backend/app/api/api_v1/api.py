@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.api_v1.endpoints import auth, tickets, users, categories, dashboard, settings, websocket, evaluations, reports, companies, assets
+from app.api.api_v1.endpoints import auth, tickets, users, categories, dashboard, settings, websocket, evaluations, reports, companies, assets, mcp_internal
 
 api_router = APIRouter()
 
@@ -15,3 +15,4 @@ api_router.include_router(websocket.router, prefix="/notifications", tags=["webs
 api_router.include_router(evaluations.router, prefix="/evaluations", tags=["evaluations"])
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"])
 api_router.include_router(assets.router, prefix="/assets", tags=["assets"])
+api_router.include_router(mcp_internal.router, prefix="/internal/mcp", tags=["mcp-internal"])

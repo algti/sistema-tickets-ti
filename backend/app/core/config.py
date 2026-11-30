@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     MAX_FILE_SIZE: int = 10485760  # 10MB
     ALLOWED_EXTENSIONS: str = "pdf,doc,docx,txt,png,jpg,jpeg,gif"
     
+    # Bot / MCP integration (OpenBot - WhatsApp)
+    BOT_API_KEY: Optional[str] = None  # Chave usada pelo serviço MCP para criar sessões de usuário
+
     # Admin Users (fallback when LDAP is not available)
     ADMIN_EMAIL: str = "admin@empresa.local"
     ADMIN_PASSWORD: str = "admin123"  # Change in production
