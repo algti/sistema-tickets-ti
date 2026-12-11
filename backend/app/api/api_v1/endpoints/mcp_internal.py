@@ -47,6 +47,18 @@ async def verify_mcp_api_key(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Chave de API inválida")
 
 
+async def verify_muse_api_key(request: Request) -> None:
+    """Valida a chave exclusiva do serviço Muse (não aceita a BOT_API_KEY)."""
+    if not settings.MUSE_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Integração Muse desabilitada (MUSE_API_KEY não configurada)"
+        )
+    key = _extract_api_key(request)
+    if not key or not secrets.compare_digest(key, settings.MUSE_API_KEY):
+        raise HTTPException(status_code=401, detail="Chave de API inválida")
+
+
 def normalize_whatsapp(number: str) -> str:
     """Normaliza um número de WhatsApp para comparação: mantém apenas dígitos."""
     return re.sub(r"\D", "", number or "")
@@ -143,6 +155,58 @@ async def create_mcp_session(
         expires_delta=timedelta(minutes=30)
     )
 
+    return MCPSessionResponse(
+        access_token=token,
+        user={
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "role": role,
+            "department": user.department,
+            "company_id": user.company_id
+        }
+    )
+
+
+@router.post("/muse-session", response_model=MCPSessionResponse)
+async def create_muse_session(
+    request: Request,
+    db: Session = Depends(get_db),
+    _: None = Depends(verify_muse_api_key)
+):
+    """Sessão administrativa para o serviço Muse, sem vínculo com WhatsApp.
+    Age como o admin definido em MUSE_ADMIN_EMAIL (ou ADMIN_EMAIL)."""
+    email = settings.MUSE_ADMIN_EMAIL or settings.ADMIN_EMAIL
+    user = db.query(UserModel).filter(UserModel.email == email).first()
+    client_ip = get_client_ip(request)
+    user_agent = get_user_agent(request)
+    role = (user.role.value if hasattr(user.role, "value") else str(user.role)) if user else None
+
+    if not user or not user.is_active or role != "admin":
+        db.add(LoginAudit(
+            user_id=user.id if user else None,
+            email=email,
+            login_method="muse",
+            ip_address=client_ip,
+            user_agent=user_agent,
+            success=False,
+            reason="Usuário admin do Muse inexistente, inativo ou sem perfil admin"
+        ))
+        db.commit()
+        raise HTTPException(status_code=403, detail="Usuário admin do Muse inválido")
+
+    db.add(LoginAudit(
+        user_id=user.id,
+        email=user.email,
+        login_method="muse",
+        ip_address=client_ip,
+        user_agent=user_agent,
+        success=True,
+        reason="Sessão Muse criada"
+    ))
+    db.commit()
+
+    token = create_access_token(subject=user.email, expires_delta=timedelta(minutes=30))
     return MCPSessionResponse(
         access_token=token,
         user={

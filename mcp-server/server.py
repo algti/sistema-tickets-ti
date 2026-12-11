@@ -26,6 +26,7 @@ Execução:
     venv/Scripts/python server.py        (Windows)
     venv/bin/python server.py            (Linux)
 """
+import base64
 import os
 import re
 import secrets
@@ -36,11 +37,13 @@ import uvicorn
 from dotenv import load_dotenv
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_headers
 
 load_dotenv()
 
 TICKETS_API_URL = os.getenv("TICKETS_API_URL", "http://127.0.0.1:8000").rstrip("/")
 BOT_API_KEY = os.getenv("BOT_API_KEY", "")
+MUSE_API_KEY = os.getenv("MUSE_API_KEY", "")
 MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")
 MCP_PORT = int(os.getenv("MCP_PORT", "8001"))
 
@@ -60,9 +63,47 @@ def _normalize_number(number: str) -> str:
     return re.sub(r"\D", "", number or "")
 
 
-async def _get_session(whatsapp_number: str) -> dict:
+def _is_muse_request() -> bool:
+    """True se a chamada MCP atual foi autenticada com a MUSE_API_KEY."""
+    if not MUSE_API_KEY:
+        return False
+    headers = get_http_headers(include_all=True)
+    key = headers.get("x-api-key", "")
+    if not key:
+        auth = headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            key = auth[7:].strip()
+    return bool(key) and secrets.compare_digest(key, MUSE_API_KEY)
+
+
+async def _get_muse_session() -> dict:
+    """Sessão administrativa do Muse (sem WhatsApp), via endpoint interno."""
+    sess = _sessions.get("__muse__")
+    if sess and sess["expires_at"] > time.time() + 30:
+        return sess
+    async with httpx.AsyncClient(base_url=TICKETS_API_URL, timeout=30) as client:
+        resp = await client.post(
+            "/api/v1/internal/mcp/muse-session",
+            headers={"X-API-Key": MUSE_API_KEY},
+        )
+    if resp.status_code != 200:
+        raise ToolError(f"Falha ao autenticar sessão Muse (HTTP {resp.status_code}).")
+    data = resp.json()
+    sess = {
+        "token": data["access_token"],
+        "user": data["user"],
+        "expires_at": time.time() + SESSION_TTL_SECONDS,
+    }
+    _sessions["__muse__"] = sess
+    return sess
+
+
+async def _get_session(whatsapp_number: str = "") -> dict:
     """Resolve o número de WhatsApp para uma sessão autenticada (JWT + dados do
     usuário), usando o endpoint interno do backend. Faz cache por número."""
+    if _is_muse_request():
+        return await _get_muse_session()
+
     normalized = _normalize_number(whatsapp_number)
     if not normalized:
         raise ToolError("Número de WhatsApp inválido ou não informado.")
@@ -427,6 +468,496 @@ async def relatorio_tecnicos(whatsapp_number: str, dias: int = 30) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Gerenciamento completo (usuários, empresas, categorias, ativos, avaliações,
+# relatórios, configurações). Permissões aplicadas pelo backend conforme o
+# usuário da sessão (para o Muse, o admin configurado).
+# Ações destrutivas/sensíveis exigem confirmar=True.
+# ---------------------------------------------------------------------------
+
+def _confirmar(confirmar: bool, acao: str) -> None:
+    if confirmar is not True:
+        raise ToolError(
+            f"Ação destrutiva/sensível ({acao}) não executada. Descreva a ação ao "
+            "solicitante e, só após confirmação explícita, chame novamente com confirmar=True."
+        )
+
+
+async def _call(sess: dict, method: str, path: str, erro: str, **kwargs):
+    resp = await _api(sess, method, path, **kwargs)
+    if resp.status_code == 404:
+        raise ToolError(f"{erro}: registro não encontrado.")
+    if resp.status_code not in (200, 201):
+        raise ToolError(_err(resp, erro))
+    try:
+        return resp.json()
+    except Exception:
+        return {"mensagem": "OK"}
+
+
+def _params(**kw) -> dict:
+    return {k: v for k, v in kw.items() if v is not None}
+
+
+# --- Usuários ---------------------------------------------------------------
+
+@mcp.tool
+async def listar_usuarios(
+    whatsapp_number: str,
+    busca: str | None = None,
+    role: str | None = None,
+    ativo: bool | None = None,
+    empresa_id: int | None = None,
+    limite: int = 50,
+    pular: int = 0,
+) -> dict:
+    """Lista usuários do sistema. role: user | technician | admin."""
+    sess = await _get_session(whatsapp_number)
+    params = _params(search=busca, role=role, company_id=empresa_id,
+                     is_active=None if ativo is None else str(ativo).lower(),
+                     limit=min(limite, 100), skip=pular)
+    data = await _call(sess, "GET", "/users/", "Falha ao listar usuários", params=params)
+    return {"total": len(data), "usuarios": data}
+
+
+@mcp.tool
+async def detalhar_usuario(whatsapp_number: str, usuario_id: int) -> dict:
+    """Retorna os dados completos de um usuário."""
+    sess = await _get_session(whatsapp_number)
+    return {"usuario": await _call(sess, "GET", f"/users/{usuario_id}", "Falha ao consultar usuário")}
+
+
+@mcp.tool
+async def criar_usuario(whatsapp_number: str, dados: dict) -> dict:
+    """Cria um usuário. 'dados': email, full_name (obrigatórios), password,
+    role (user|technician|admin), department, phone, whatsapp_number, company_id."""
+    sess = await _get_session(whatsapp_number)
+    return {"usuario": await _call(sess, "POST", "/users/", "Falha ao criar usuário", json=dados)}
+
+
+@mcp.tool
+async def editar_usuario(whatsapp_number: str, usuario_id: int, dados: dict) -> dict:
+    """Edita um usuário. 'dados' aceita: email, full_name, department, phone,
+    whatsapp_number, role, password, is_active, company_id (só o que mudar)."""
+    sess = await _get_session(whatsapp_number)
+    return {"usuario": await _call(sess, "PUT", f"/users/{usuario_id}", "Falha ao editar usuário", json=dados)}
+
+
+@mcp.tool
+async def alterar_status_usuario(whatsapp_number: str, usuario_id: int, ativo: bool, confirmar: bool = False) -> dict:
+    """Ativa (ativo=true) ou desativa (ativo=false) um usuário.
+    Desativar exige confirmar=True."""
+    if not ativo:
+        _confirmar(confirmar, f"desativar usuário #{usuario_id}")
+    sess = await _get_session(whatsapp_number)
+    if ativo:
+        return await _call(sess, "PUT", f"/users/{usuario_id}/activate", "Falha ao ativar usuário")
+    return await _call(sess, "DELETE", f"/users/{usuario_id}", "Falha ao desativar usuário")
+
+
+@mcp.tool
+async def excluir_usuario(whatsapp_number: str, usuario_id: int, confirmar: bool = False) -> dict:
+    """EXCLUI DEFINITIVAMENTE um usuário (irreversível). Exige confirmar=True.
+    Prefira alterar_status_usuario para apenas desativar."""
+    _confirmar(confirmar, f"excluir definitivamente o usuário #{usuario_id}")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "DELETE", f"/users/{usuario_id}/delete", "Falha ao excluir usuário")
+
+
+# --- Empresas ---------------------------------------------------------------
+
+@mcp.tool
+async def listar_empresas(
+    whatsapp_number: str,
+    busca: str | None = None,
+    ativa: bool | None = None,
+    com_contrato: bool | None = None,
+    limite: int = 50,
+    pular: int = 0,
+) -> dict:
+    """Lista empresas clientes."""
+    sess = await _get_session(whatsapp_number)
+    params = _params(search=busca, is_active=ativa, has_contract=com_contrato,
+                     limit=min(limite, 100), skip=pular)
+    data = await _call(sess, "GET", "/companies/", "Falha ao listar empresas", params=params)
+    return {"total": len(data), "empresas": data}
+
+
+@mcp.tool
+async def detalhar_empresa(whatsapp_number: str, empresa_id: int) -> dict:
+    """Retorna os dados completos de uma empresa."""
+    sess = await _get_session(whatsapp_number)
+    return {"empresa": await _call(sess, "GET", f"/companies/{empresa_id}", "Falha ao consultar empresa")}
+
+
+@mcp.tool
+async def listar_usuarios_empresa(whatsapp_number: str, empresa_id: int) -> dict:
+    """Lista os usuários vinculados a uma empresa."""
+    sess = await _get_session(whatsapp_number)
+    return {"usuarios": await _call(sess, "GET", f"/companies/{empresa_id}/users", "Falha ao listar usuários da empresa")}
+
+
+@mcp.tool
+async def criar_empresa(whatsapp_number: str, dados: dict) -> dict:
+    """Cria uma empresa. 'dados' obrigatórios: name, legal_name, cnpj, email,
+    phone, street, number, neighborhood, zip_code. Opcionais: complement,
+    has_contract, contract_start_date, contract_end_date, contract_value,
+    hourly_rate, contract_status, commercial_responsible, service_type, notes."""
+    sess = await _get_session(whatsapp_number)
+    return {"empresa": await _call(sess, "POST", "/companies/", "Falha ao criar empresa", json=dados)}
+
+
+@mcp.tool
+async def editar_empresa(whatsapp_number: str, empresa_id: int, dados: dict) -> dict:
+    """Edita uma empresa (mesmos campos de criar_empresa, mais is_active;
+    envie só o que mudar)."""
+    sess = await _get_session(whatsapp_number)
+    return {"empresa": await _call(sess, "PUT", f"/companies/{empresa_id}", "Falha ao editar empresa", json=dados)}
+
+
+@mcp.tool
+async def alterar_status_empresa(whatsapp_number: str, empresa_id: int, ativa: bool, confirmar: bool = False) -> dict:
+    """Ativa ou desativa uma empresa. Desativar exige confirmar=True."""
+    if not ativa:
+        _confirmar(confirmar, f"desativar empresa #{empresa_id}")
+    sess = await _get_session(whatsapp_number)
+    if ativa:
+        return await _call(sess, "PUT", f"/companies/{empresa_id}/activate", "Falha ao ativar empresa")
+    return await _call(sess, "DELETE", f"/companies/{empresa_id}", "Falha ao desativar empresa")
+
+
+# --- Categorias de tickets --------------------------------------------------
+
+@mcp.tool
+async def listar_categorias_todas(whatsapp_number: str, busca: str | None = None, ativa: bool | None = None) -> dict:
+    """Lista categorias de tickets, inclusive inativas (use 'ativa' para filtrar)."""
+    sess = await _get_session(whatsapp_number)
+    params = _params(search=busca, is_active=None if ativa is None else str(ativa).lower(), limit=100)
+    return {"categorias": await _call(sess, "GET", "/categories/", "Falha ao listar categorias", params=params)}
+
+
+@mcp.tool
+async def criar_categoria(whatsapp_number: str, nome: str, descricao: str | None = None, cor: str = "#6B7280") -> dict:
+    """Cria uma categoria de tickets."""
+    sess = await _get_session(whatsapp_number)
+    body = {"name": nome, "description": descricao, "color": cor}
+    return {"categoria": await _call(sess, "POST", "/categories/", "Falha ao criar categoria", json=body)}
+
+
+@mcp.tool
+async def editar_categoria(whatsapp_number: str, categoria_id: int, dados: dict) -> dict:
+    """Edita uma categoria. 'dados': name, description, color, is_active."""
+    sess = await _get_session(whatsapp_number)
+    return {"categoria": await _call(sess, "PUT", f"/categories/{categoria_id}", "Falha ao editar categoria", json=dados)}
+
+
+@mcp.tool
+async def alterar_status_categoria(whatsapp_number: str, categoria_id: int, ativa: bool, confirmar: bool = False) -> dict:
+    """Ativa ou desativa uma categoria. Desativar exige confirmar=True."""
+    if not ativa:
+        _confirmar(confirmar, f"desativar categoria #{categoria_id}")
+    sess = await _get_session(whatsapp_number)
+    if ativa:
+        return await _call(sess, "PUT", f"/categories/{categoria_id}/activate", "Falha ao ativar categoria")
+    return await _call(sess, "DELETE", f"/categories/{categoria_id}", "Falha ao desativar categoria")
+
+
+# --- Ativos -----------------------------------------------------------------
+
+@mcp.tool
+async def listar_ativos(
+    whatsapp_number: str,
+    busca: str | None = None,
+    status: str | None = None,
+    categoria_id: int | None = None,
+    empresa_id: int | None = None,
+    em_manutencao: bool | None = None,
+    limite: int = 100,
+    pular: int = 0,
+) -> dict:
+    """Lista ativos (equipamentos) com filtros."""
+    sess = await _get_session(whatsapp_number)
+    params = _params(search=busca, status=status, category_id=categoria_id, company_id=empresa_id,
+                     in_maintenance=em_manutencao, limit=min(limite, 500), skip=pular)
+    data = await _call(sess, "GET", "/assets/", "Falha ao listar ativos", params=params)
+    return {"total": len(data), "ativos": data}
+
+
+@mcp.tool
+async def detalhar_ativo(whatsapp_number: str, ativo_id: int) -> dict:
+    """Retorna os dados completos de um ativo."""
+    sess = await _get_session(whatsapp_number)
+    return {"ativo": await _call(sess, "GET", f"/assets/{ativo_id}", "Falha ao consultar ativo")}
+
+
+@mcp.tool
+async def criar_ativo(whatsapp_number: str, dados: dict) -> dict:
+    """Cria um ativo. 'dados': name, asset_tag (obrigatórios), serial_number,
+    status, location, purchase_date, warranty_expiry, purchase_cost, notes,
+    in_maintenance, category_id, assigned_to_id, company_id."""
+    sess = await _get_session(whatsapp_number)
+    return {"ativo": await _call(sess, "POST", "/assets/", "Falha ao criar ativo", json=dados)}
+
+
+@mcp.tool
+async def editar_ativo(whatsapp_number: str, ativo_id: int, dados: dict) -> dict:
+    """Edita um ativo (mesmos campos de criar_ativo; envie só o que mudar)."""
+    sess = await _get_session(whatsapp_number)
+    return {"ativo": await _call(sess, "PUT", f"/assets/{ativo_id}", "Falha ao editar ativo", json=dados)}
+
+
+@mcp.tool
+async def excluir_ativo(whatsapp_number: str, ativo_id: int, confirmar: bool = False) -> dict:
+    """EXCLUI DEFINITIVAMENTE um ativo. Exige confirmar=True."""
+    _confirmar(confirmar, f"excluir ativo #{ativo_id}")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "DELETE", f"/assets/{ativo_id}", "Falha ao excluir ativo")
+
+
+@mcp.tool
+async def listar_categorias_ativos(whatsapp_number: str) -> dict:
+    """Lista as categorias de ativos."""
+    sess = await _get_session(whatsapp_number)
+    return {"categorias": await _call(sess, "GET", "/assets/categories/", "Falha ao listar categorias de ativos")}
+
+
+@mcp.tool
+async def criar_categoria_ativo(whatsapp_number: str, nome: str, descricao: str | None = None) -> dict:
+    """Cria uma categoria de ativos."""
+    sess = await _get_session(whatsapp_number)
+    body = {"name": nome, "description": descricao}
+    return {"categoria": await _call(sess, "POST", "/assets/categories/", "Falha ao criar categoria de ativo", json=body)}
+
+
+@mcp.tool
+async def editar_categoria_ativo(whatsapp_number: str, categoria_id: int, dados: dict) -> dict:
+    """Edita uma categoria de ativos. 'dados': name, description, is_active."""
+    sess = await _get_session(whatsapp_number)
+    return {"categoria": await _call(sess, "PUT", f"/assets/categories/{categoria_id}", "Falha ao editar categoria de ativo", json=dados)}
+
+
+@mcp.tool
+async def excluir_categoria_ativo(whatsapp_number: str, categoria_id: int, confirmar: bool = False) -> dict:
+    """Exclui uma categoria de ativos. Exige confirmar=True."""
+    _confirmar(confirmar, f"excluir categoria de ativo #{categoria_id}")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "DELETE", f"/assets/categories/{categoria_id}", "Falha ao excluir categoria de ativo")
+
+
+# --- Tickets: edição, exclusão e anexos -------------------------------------
+
+@mcp.tool
+async def editar_ticket(whatsapp_number: str, ticket_id: int, dados: dict) -> dict:
+    """Edita campos de um ticket. 'dados': title, description, status, priority,
+    category_id, assigned_to_id, solution, time_spent_hours."""
+    sess = await _get_session(whatsapp_number)
+    t = await _call(sess, "PUT", f"/tickets/{ticket_id}", "Falha ao editar ticket", json=dados)
+    return {"mensagem": f"Ticket #{ticket_id} atualizado.", "ticket": _ticket_resumo(t)}
+
+
+@mcp.tool
+async def excluir_ticket(whatsapp_number: str, ticket_id: int, confirmar: bool = False) -> dict:
+    """EXCLUI DEFINITIVAMENTE um ticket (somente admin). Exige confirmar=True."""
+    _confirmar(confirmar, f"excluir ticket #{ticket_id}")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "DELETE", f"/tickets/{ticket_id}", "Falha ao excluir ticket")
+
+
+@mcp.tool
+async def listar_anexos_ticket(whatsapp_number: str, ticket_id: int) -> dict:
+    """Lista os anexos de um ticket (id, nome, tamanho, tipo)."""
+    sess = await _get_session(whatsapp_number)
+    t = await _call(sess, "GET", f"/tickets/{ticket_id}", "Falha ao consultar ticket")
+    return {"anexos": t.get("attachments", [])}
+
+
+@mcp.tool
+async def baixar_anexo_ticket(whatsapp_number: str, ticket_id: int, anexo_id: int) -> dict:
+    """Baixa um anexo e devolve o conteúdo em base64 (limite de 5 MB)."""
+    sess = await _get_session(whatsapp_number)
+    resp = await _api(
+        sess, "GET", f"/tickets/{ticket_id}/attachments/{anexo_id}/download",
+        params={"token": sess["token"]},
+    )
+    if resp.status_code != 200:
+        raise ToolError(_err(resp, "Falha ao baixar anexo"))
+    if len(resp.content) > 5 * 1024 * 1024:
+        raise ToolError("Anexo maior que 5 MB; baixe pela interface web.")
+    return {
+        "content_type": resp.headers.get("content-type"),
+        "tamanho": len(resp.content),
+        "conteudo_base64": base64.b64encode(resp.content).decode(),
+    }
+
+
+@mcp.tool
+async def enviar_anexo_ticket(
+    whatsapp_number: str,
+    ticket_id: int,
+    nome_arquivo: str,
+    conteudo_base64: str,
+    content_type: str = "application/octet-stream",
+) -> dict:
+    """Envia um arquivo (conteúdo em base64) como anexo de um ticket."""
+    try:
+        raw = base64.b64decode(conteudo_base64, validate=True)
+    except Exception:
+        raise ToolError("conteudo_base64 inválido.")
+    sess = await _get_session(whatsapp_number)
+    resp = await _api(
+        sess, "POST", f"/tickets/{ticket_id}/attachments",
+        files={"file": (nome_arquivo, raw, content_type)},
+    )
+    if resp.status_code not in (200, 201):
+        raise ToolError(_err(resp, "Falha ao enviar anexo"))
+    return {"mensagem": f"Anexo '{nome_arquivo}' enviado ao ticket #{ticket_id}.", "resposta": resp.json()}
+
+
+# --- Avaliações -------------------------------------------------------------
+
+@mcp.tool
+async def avaliar_ticket(whatsapp_number: str, ticket_id: int, nota: int, feedback: str | None = None,
+                         qualidade_solucao: int | None = None, tempo_resposta: int | None = None,
+                         nota_tecnico: int | None = None) -> dict:
+    """Cria a avaliação (notas de 1 a 5) de um ticket. O backend só permite ao
+    criador do ticket avaliar."""
+    sess = await _get_session(whatsapp_number)
+    body = _params(rating=nota, feedback=feedback, resolution_quality=qualidade_solucao,
+                   response_time_rating=tempo_resposta, technician_rating=nota_tecnico)
+    return {"avaliacao": await _call(sess, "POST", f"/evaluations/tickets/{ticket_id}/evaluation", "Falha ao avaliar ticket", json=body)}
+
+
+@mcp.tool
+async def ver_avaliacao_ticket(whatsapp_number: str, ticket_id: int) -> dict:
+    """Retorna a avaliação de um ticket."""
+    sess = await _get_session(whatsapp_number)
+    return {"avaliacao": await _call(sess, "GET", f"/evaluations/tickets/{ticket_id}/evaluation", "Falha ao consultar avaliação")}
+
+
+@mcp.tool
+async def editar_avaliacao_ticket(whatsapp_number: str, ticket_id: int, dados: dict) -> dict:
+    """Edita a avaliação de um ticket. 'dados': rating, feedback,
+    resolution_quality, response_time_rating, technician_rating."""
+    sess = await _get_session(whatsapp_number)
+    return {"avaliacao": await _call(sess, "PUT", f"/evaluations/tickets/{ticket_id}/evaluation", "Falha ao editar avaliação", json=dados)}
+
+
+@mcp.tool
+async def excluir_avaliacao_ticket(whatsapp_number: str, ticket_id: int, confirmar: bool = False) -> dict:
+    """Exclui a avaliação de um ticket. Exige confirmar=True."""
+    _confirmar(confirmar, f"excluir avaliação do ticket #{ticket_id}")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "DELETE", f"/evaluations/tickets/{ticket_id}/evaluation", "Falha ao excluir avaliação")
+
+
+@mcp.tool
+async def listar_avaliacoes(whatsapp_number: str, nota: int | None = None, tecnico_id: int | None = None,
+                            data_inicio: str | None = None, data_fim: str | None = None,
+                            limite: int = 100, pular: int = 0) -> dict:
+    """Lista avaliações com filtros (datas no formato YYYY-MM-DD)."""
+    sess = await _get_session(whatsapp_number)
+    params = _params(rating=nota, technician_id=tecnico_id, date_from=data_inicio,
+                     date_to=data_fim, limit=min(limite, 1000), skip=pular)
+    data = await _call(sess, "GET", "/evaluations/evaluations", "Falha ao listar avaliações", params=params)
+    return {"total": len(data), "avaliacoes": data}
+
+
+@mcp.tool
+async def metricas_satisfacao(whatsapp_number: str, dias: int = 30, tecnico_id: int | None = None,
+                              por_tecnico: bool = False) -> dict:
+    """Métricas de satisfação do período. por_tecnico=true devolve o ranking por técnico."""
+    sess = await _get_session(whatsapp_number)
+    if por_tecnico:
+        return {"tecnicos": await _call(sess, "GET", "/evaluations/metrics/technicians",
+                                        "Falha ao obter métricas", params={"days": dias})}
+    return await _call(sess, "GET", "/evaluations/metrics/satisfaction", "Falha ao obter métricas",
+                       params=_params(days=dias, technician_id=tecnico_id))
+
+
+# --- Relatórios e dashboard -------------------------------------------------
+
+RELATORIOS = {
+    "dashboard_stats": "/dashboard/stats",
+    "tickets_por_mes": "/dashboard/tickets-by-month",
+    "desempenho_tecnicos_dashboard": "/dashboard/technician-performance",
+    "tendencia_prioridades": "/dashboard/priority-trends",
+    "performance_tecnicos": "/reports/performance/technicians",
+    "metricas_departamento": "/reports/metrics/department",
+    "linha_do_tempo": "/reports/metrics/timeline",
+    "sla": "/reports/sla/analysis",
+    "exportar_dados": "/reports/export/data",
+    "geral": "/reports/general",
+    "por_empresa": "/reports/by-company",
+    "por_usuario": "/reports/by-user",
+    "por_usuario_empresa": "/reports/by-user-company",
+    "por_categoria": "/reports/by-category",
+    "detalhado_empresa_usuario": "/reports/detailed-company-user",
+    "satisfacao_avancado": "/reports/advanced/satisfaction-analysis",
+    "reabertos": "/reports/advanced/reopened-analysis",
+    "produtividade": "/reports/advanced/productivity-analysis",
+    "financeiro_consolidado": "/reports/advanced/financial-consolidated",
+    "carga_trabalho": "/reports/advanced/workload-distribution",
+}
+
+
+@mcp.tool
+async def gerar_relatorio(whatsapp_number: str, tipo: str, parametros: dict | None = None) -> dict:
+    """Gera um relatório. 'tipo' é um de: dashboard_stats, tickets_por_mes,
+    desempenho_tecnicos_dashboard, tendencia_prioridades, performance_tecnicos,
+    metricas_departamento, linha_do_tempo, sla, exportar_dados, geral,
+    por_empresa, por_usuario, por_usuario_empresa, por_categoria,
+    detalhado_empresa_usuario, satisfacao_avancado, reabertos, produtividade,
+    financeiro_consolidado, carga_trabalho, financeiro_empresa (exige
+    parametros={'company_id': N}). 'parametros' são filtros de query
+    (ex.: {'days': 30}, datas, company_id etc.)."""
+    sess = await _get_session(whatsapp_number)
+    params = dict(parametros or {})
+    if tipo == "financeiro_empresa":
+        cid = params.pop("company_id", None)
+        if not cid:
+            raise ToolError("Informe parametros={'company_id': N}.")
+        path = f"/reports/financial/company/{int(cid)}"
+    elif tipo in RELATORIOS:
+        path = RELATORIOS[tipo]
+    else:
+        raise ToolError(f"Tipo inválido. Use: {', '.join(RELATORIOS)}, financeiro_empresa")
+    return {"tipo": tipo, "dados": await _call(sess, "GET", path, "Falha ao gerar relatório", params=params)}
+
+
+# --- Configurações ----------------------------------------------------------
+
+@mcp.tool
+async def ver_configuracoes(whatsapp_number: str) -> dict:
+    """Lê as configurações do sistema (general, sla, permissions, integrations)."""
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "GET", "/settings/", "Falha ao ler configurações")
+
+
+@mcp.tool
+async def alterar_configuracoes(whatsapp_number: str, dados: dict, confirmar: bool = False) -> dict:
+    """Altera configurações do sistema. 'dados': {general:{}, sla:{}, permissions:{}, integrations:{}}
+    (só as seções/chaves a mudar). Exige confirmar=True."""
+    _confirmar(confirmar, "alterar configurações do sistema")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "PUT", "/settings/", "Falha ao alterar configurações", json=dados)
+
+
+@mcp.tool
+async def resetar_configuracoes(whatsapp_number: str, confirmar: bool = False) -> dict:
+    """APAGA TODAS as configurações e volta ao padrão (irreversível). Exige confirmar=True."""
+    _confirmar(confirmar, "resetar todas as configurações")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "GET", "/settings/reset", "Falha ao resetar configurações")
+
+
+@mcp.tool
+async def testar_email(whatsapp_number: str, confirmar: bool = False) -> dict:
+    """Testa a configuração SMTP (pode enviar um e-mail real). Exige confirmar=True."""
+    _confirmar(confirmar, "testar envio de e-mail")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "GET", "/settings/test-email", "Falha ao testar e-mail")
+
+
+# ---------------------------------------------------------------------------
 # HTTP app: Streamable HTTP + autenticação por API key (OpenBot -> MCP)
 # ---------------------------------------------------------------------------
 
@@ -453,7 +984,8 @@ class ApiKeyAuth:
             if auth.lower().startswith("bearer "):
                 key = auth[7:].strip()
 
-        if not BOT_API_KEY or not key or not secrets.compare_digest(key, BOT_API_KEY):
+        valid = [k for k in (BOT_API_KEY, MUSE_API_KEY) if k]
+        if not key or not any(secrets.compare_digest(key, k) for k in valid):
             await self._json(send, 401, b'{"error":"invalid or missing API key"}')
             return
 

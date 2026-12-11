@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     
     # Bot / MCP integration (OpenBot - WhatsApp)
     BOT_API_KEY: Optional[str] = None  # Chave usada pelo serviço MCP para criar sessões de usuário
+    MUSE_API_KEY: Optional[str] = None  # Chave do serviço Muse (acesso administrativo sem WhatsApp)
+    MUSE_ADMIN_EMAIL: Optional[str] = None  # Admin usado pelo Muse (padrão: ADMIN_EMAIL)
 
     # Admin Users (fallback when LDAP is not available)
     ADMIN_EMAIL: str = "admin@empresa.local"
