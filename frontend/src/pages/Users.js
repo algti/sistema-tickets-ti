@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { usersAPI, settingsService, companiesService } from '../services/api';
+import { usersAPI, companiesService } from '../services/api';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   PencilIcon, 
   TrashIcon, 
   UserPlusIcon,
-  ServerIcon,
   CheckIcon,
   XMarkIcon
 } from '@heroicons/react/24/outline';
@@ -24,7 +23,6 @@ function Users() {
   
   // Modal states
   const [showUserModal, setShowUserModal] = useState(false);
-  const [showLdapModal, setShowLdapModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [modalLoading, setModalLoading] = useState(false);
 
@@ -37,20 +35,10 @@ function Users() {
     full_name: '',
     department: '',
     phone: '',
+    whatsapp_number: '',
     role: 'user',
     is_active: true,
     company_id: null
-  });
-  
-  // LDAP configuration
-  const [ldapConfig, setLdapConfig] = useState({
-    server: '',
-    base_dn: '',
-    bind_dn: '',
-    bind_password: '',
-    user_search_base: '',
-    group_search_base: '',
-    enabled: false
   });
   
 
@@ -134,6 +122,7 @@ function Users() {
         full_name: userToEdit.full_name || '',
         department: userToEdit.department || '',
         phone: userToEdit.phone || '',
+        whatsapp_number: userToEdit.whatsapp_number || '',
         role: userToEdit.role || 'user',
         is_active: userToEdit.is_active !== undefined ? userToEdit.is_active : true,
         company_id: userToEdit.company_id || null
@@ -145,6 +134,7 @@ function Users() {
         full_name: '',
         department: '',
         phone: '',
+        whatsapp_number: '',
         role: 'user',
         is_active: true,
         company_id: null
@@ -161,6 +151,7 @@ function Users() {
       full_name: '',
       department: '',
       phone: '',
+      whatsapp_number: '',
       role: 'user',
       is_active: true,
       company_id: null
@@ -170,14 +161,15 @@ function Users() {
   const handleUserSubmit = async (e) => {
     e.preventDefault();
     setModalLoading(true);
+    const payload = { ...userForm, whatsapp_number: userForm.whatsapp_number.trim() || null };
     
     try {
       if (editingUser) {
         // Update user
-        await usersAPI.updateUser(editingUser.id, userForm);
+        await usersAPI.updateUser(editingUser.id, payload);
       } else {
         // Create user
-        await usersAPI.createUser(userForm);
+        await usersAPI.createUser(payload);
       }
       
       closeUserModal();
@@ -200,62 +192,6 @@ function Users() {
         console.error('Erro ao excluir usuário:', error);
         alert('Erro ao excluir usuário.');
       }
-    }
-  };
-
-  // LDAP configuration functions
-  const openLdapModal = async () => {
-    try {
-      const response = await settingsService.getSettings();
-      const ldapSettings = response.data.ldap || {};
-      setLdapConfig({
-        server: ldapSettings.server || '',
-        base_dn: ldapSettings.base_dn || '',
-        bind_dn: ldapSettings.bind_dn || '',
-        bind_password: ldapSettings.bind_password || '',
-        user_search_base: ldapSettings.user_search_base || '',
-        group_search_base: ldapSettings.group_search_base || '',
-        enabled: ldapSettings.enabled || false
-      });
-    } catch (error) {
-      console.error('Erro ao carregar configurações LDAP:', error);
-    }
-    setShowLdapModal(true);
-  };
-
-  const closeLdapModal = () => {
-    setShowLdapModal(false);
-  };
-
-  const handleLdapSubmit = async (e) => {
-    e.preventDefault();
-    setModalLoading(true);
-    
-    try {
-      await settingsService.saveSettings({
-        ldap: ldapConfig
-      });
-      
-      closeLdapModal();
-      alert('Configurações LDAP salvas com sucesso!');
-    } catch (error) {
-      console.error('Erro ao salvar configurações LDAP:', error);
-      alert('Erro ao salvar configurações LDAP.');
-    } finally {
-      setModalLoading(false);
-    }
-  };
-
-  const testLdapConnection = async () => {
-    setModalLoading(true);
-    try {
-      // Implement LDAP test connection API call
-      alert('Teste de conexão LDAP em desenvolvimento');
-    } catch (error) {
-      console.error('Erro ao testar conexão LDAP:', error);
-      alert('Erro ao testar conexão LDAP.');
-    } finally {
-      setModalLoading(false);
     }
   };
 
@@ -288,13 +224,6 @@ function Users() {
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-gray-900">Usuários</h1>
         <div className="flex space-x-3">
-          <button
-            onClick={openLdapModal}
-            className="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-md font-medium flex items-center space-x-2"
-          >
-            <ServerIcon className="h-5 w-5" />
-            <span>Configurar LDAP</span>
-          </button>
           <button
             onClick={() => openUserModal()}
             className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md font-medium flex items-center space-x-2"
@@ -553,6 +482,19 @@ function Users() {
                   
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
+                      WhatsApp
+                    </label>
+                    <input
+                      type="text"
+                      value={userForm.whatsapp_number}
+                      onChange={(e) => setUserForm({...userForm, whatsapp_number: e.target.value})}
+                      placeholder="+55 11 99999-8888 (vínculo com o bot)"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                  
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
                       Perfil *
                     </label>
                     <select
@@ -614,175 +556,6 @@ function Users() {
                   >
                     {modalLoading ? 'Salvando...' : (editingUser ? 'Atualizar' : 'Criar')}
                   </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* LDAP Configuration Modal */}
-      {showLdapModal && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-5 border w-11/12 md:w-3/4 lg:w-1/2 shadow-lg rounded-md bg-white">
-            <div className="mt-3">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-medium text-gray-900 flex items-center">
-                  <ServerIcon className="h-6 w-6 mr-2" />
-                  Configuração LDAP/Active Directory
-                </h3>
-                <button
-                  onClick={closeLdapModal}
-                  className="text-gray-400 hover:text-gray-600"
-                >
-                  <XMarkIcon className="h-6 w-6" />
-                </button>
-              </div>
-              
-              <form onSubmit={handleLdapSubmit} className="space-y-4">
-                <div className="flex items-center mb-4">
-                  <input
-                    type="checkbox"
-                    id="ldap_enabled"
-                    checked={ldapConfig.enabled}
-                    onChange={(e) => setLdapConfig({...ldapConfig, enabled: e.target.checked})}
-                    className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                  />
-                  <label htmlFor="ldap_enabled" className="ml-2 block text-sm font-medium text-gray-900">
-                    Habilitar autenticação LDAP
-                  </label>
-                </div>
-                
-                <div className="grid grid-cols-1 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Servidor LDAP *
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="ldap://seu-servidor.local:389"
-                      value={ldapConfig.server}
-                      onChange={(e) => setLdapConfig({...ldapConfig, server: e.target.value})}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      required={ldapConfig.enabled}
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Base DN *
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="DC=empresa,DC=local"
-                      value={ldapConfig.base_dn}
-                      onChange={(e) => setLdapConfig({...ldapConfig, base_dn: e.target.value})}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      required={ldapConfig.enabled}
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Bind DN (Conta de Serviço) *
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="CN=service-account,OU=Users,DC=empresa,DC=local"
-                      value={ldapConfig.bind_dn}
-                      onChange={(e) => setLdapConfig({...ldapConfig, bind_dn: e.target.value})}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      required={ldapConfig.enabled}
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Senha da Conta de Serviço *
-                    </label>
-                    <input
-                      type="password"
-                      value={ldapConfig.bind_password}
-                      onChange={(e) => setLdapConfig({...ldapConfig, bind_password: e.target.value})}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      required={ldapConfig.enabled}
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Base de Busca de Usuários
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="OU=Users,DC=empresa,DC=local"
-                      value={ldapConfig.user_search_base}
-                      onChange={(e) => setLdapConfig({...ldapConfig, user_search_base: e.target.value})}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Base de Busca de Grupos
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="OU=Groups,DC=empresa,DC=local"
-                      value={ldapConfig.group_search_base}
-                      onChange={(e) => setLdapConfig({...ldapConfig, group_search_base: e.target.value})}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                </div>
-                
-                <div className="bg-yellow-50 border border-yellow-200 rounded-md p-4">
-                  <div className="flex">
-                    <div className="flex-shrink-0">
-                      <svg className="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor">
-                        <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-                      </svg>
-                    </div>
-                    <div className="ml-3">
-                      <h3 className="text-sm font-medium text-yellow-800">
-                        Importante
-                      </h3>
-                      <div className="mt-2 text-sm text-yellow-700">
-                        <p>
-                          Configure essas informações com seu administrador de rede. 
-                          A autenticação LDAP permitirá que os usuários façam login com suas credenciais do Active Directory.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                
-                <div className="flex justify-between pt-4">
-                  <button
-                    type="button"
-                    onClick={testLdapConnection}
-                    disabled={modalLoading || !ldapConfig.enabled}
-                    className="px-4 py-2 bg-yellow-600 border border-transparent rounded-md text-sm font-medium text-white hover:bg-yellow-700 disabled:opacity-50"
-                  >
-                    Testar Conexão
-                  </button>
-                  
-                  <div className="flex space-x-3">
-                    <button
-                      type="button"
-                      onClick={closeLdapModal}
-                      className="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={modalLoading}
-                      className="px-4 py-2 bg-blue-600 border border-transparent rounded-md text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      {modalLoading ? 'Salvando...' : 'Salvar Configurações'}
-                    </button>
-                  </div>
                 </div>
               </form>
             </div>

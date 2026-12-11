@@ -20,6 +20,7 @@ const Profile = () => {
     full_name: '',
     email: '',
     phone: '',
+    whatsapp_number: '',
     department: ''
   });
   const [originalData, setOriginalData] = useState({});
@@ -36,6 +37,7 @@ const Profile = () => {
         full_name: user.full_name || '',
         email: user.email || '',
         phone: user.phone || '',
+        whatsapp_number: user.whatsapp_number || '',
         department: user.department || ''
       };
       setFormData(userData);
@@ -62,6 +64,9 @@ const Profile = () => {
           changedFields[key] = formData[key];
         }
       });
+      if ('whatsapp_number' in changedFields) {
+        changedFields.whatsapp_number = changedFields.whatsapp_number.trim() || null;
+      }
 
       if (Object.keys(changedFields).length === 0) {
         setEditing(false);
@@ -265,6 +270,26 @@ const Profile = () => {
                 />
               ) : (
                 <p className="text-gray-900 py-2">{user.phone || 'Não informado'}</p>
+              )}
+            </div>
+
+            {/* WhatsApp */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                <PhoneIcon className="h-4 w-4 inline mr-1" />
+                WhatsApp
+              </label>
+              {editing ? (
+                <input
+                  type="tel"
+                  name="whatsapp_number"
+                  value={formData.whatsapp_number}
+                  onChange={handleInputChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="+55 11 99999-8888"
+                />
+              ) : (
+                <p className="text-gray-900 py-2">{user.whatsapp_number || 'Não informado'}</p>
               )}
             </div>
 

@@ -923,6 +923,190 @@ async def gerar_relatorio(whatsapp_number: str, tipo: str, parametros: dict | No
     return {"tipo": tipo, "dados": await _call(sess, "GET", path, "Falha ao gerar relatório", params=params)}
 
 
+# --- Templates de tickets ---------------------------------------------------
+
+@mcp.tool
+async def listar_templates(
+    whatsapp_number: str,
+    busca: str | None = None,
+    categoria_id: int | None = None,
+    ativo: bool | None = None,
+) -> dict:
+    """Lista templates de tickets (formulários que pré-preenchem a abertura de
+    um ticket), com seus campos. Admin vê também os inativos."""
+    sess = await _get_session(whatsapp_number)
+    params = _params(search=busca, category_id=categoria_id, is_active=ativo)
+    data = await _call(sess, "GET", "/templates/", "Falha ao listar templates", params=params)
+    return {"total": len(data), "templates": data}
+
+
+@mcp.tool
+async def detalhar_template(whatsapp_number: str, template_id: int) -> dict:
+    """Retorna um template com todos os seus campos."""
+    sess = await _get_session(whatsapp_number)
+    return {"template": await _call(sess, "GET", f"/templates/{template_id}", "Falha ao consultar template")}
+
+
+@mcp.tool
+async def criar_template(
+    whatsapp_number: str,
+    nome: str,
+    campos: list[dict] | None = None,
+    descricao: str | None = None,
+    categoria_id: int | None = None,
+    ativo: bool = True,
+) -> dict:
+    """Cria um template de ticket. 'campos' é uma lista de objetos:
+    {"name": "Equipamento", "type": "text|textarea|select", "required": true,
+    "options": ["A","B"]}. 'options' é obrigatório para type=select.
+    Nomes de campos não podem se repetir."""
+    body = {"name": nome, "description": descricao, "category_id": categoria_id,
+            "fields": campos or [], "is_active": ativo}
+    sess = await _get_session(whatsapp_number)
+    return {"template": await _call(sess, "POST", "/templates/", "Falha ao criar template", json=body)}
+
+
+@mcp.tool
+async def editar_template(whatsapp_number: str, template_id: int, dados: dict) -> dict:
+    """Edita um template (envie só o que muda). 'dados': name, description,
+    category_id, is_active e fields (lista completa; substitui os campos atuais)."""
+    sess = await _get_session(whatsapp_number)
+    return {"template": await _call(sess, "PUT", f"/templates/{template_id}", "Falha ao editar template", json=dados)}
+
+
+@mcp.tool
+async def excluir_template(whatsapp_number: str, template_id: int, confirmar: bool = False) -> dict:
+    """EXCLUI DEFINITIVAMENTE um template. Exige confirmar=True. Para apenas
+    escondê-lo, use editar_template com is_active=false."""
+    _confirmar(confirmar, f"excluir template #{template_id}")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "DELETE", f"/templates/{template_id}", "Falha ao excluir template")
+
+
+# --- Base de Conhecimento ---------------------------------------------------
+
+@mcp.tool
+async def listar_artigos(
+    whatsapp_number: str,
+    busca: str | None = None,
+    categoria_id: int | None = None,
+    apenas_faq: bool | None = None,
+    empresa_id: int | None = None,
+    visibilidade: str | None = None,
+    limite: int = 100,
+    pular: int = 0,
+) -> dict:
+    """Lista artigos da Base de Conhecimento (sem o conteúdo completo; use
+    detalhar_artigo). visibilidade: public (todas as empresas) | restricted
+    (somente empresas vinculadas). empresa_id filtra os artigos visíveis a uma
+    empresa (públicos + restritos dela)."""
+    sess = await _get_session(whatsapp_number)
+    params = _params(search=busca, category_id=categoria_id, is_faq=apenas_faq,
+                     company_id=empresa_id, visibility=visibilidade,
+                     limit=min(limite, 500), skip=pular)
+    data = await _call(sess, "GET", "/knowledge/articles", "Falha ao listar artigos", params=params)
+    return {"total": len(data), "artigos": data}
+
+
+@mcp.tool
+async def detalhar_artigo(whatsapp_number: str, artigo_id: int) -> dict:
+    """Retorna um artigo completo: conteúdo, visibilidade, empresas vinculadas e anexos."""
+    sess = await _get_session(whatsapp_number)
+    return {"artigo": await _call(sess, "GET", f"/knowledge/articles/{artigo_id}", "Falha ao consultar artigo")}
+
+
+@mcp.tool
+async def criar_artigo(
+    whatsapp_number: str,
+    titulo: str,
+    conteudo: str,
+    visibilidade: str = "public",
+    empresa_ids: list[int] | None = None,
+    resumo: str | None = None,
+    tags: str | None = None,
+    categoria_id: int | None = None,
+    faq: bool = False,
+) -> dict:
+    """Cria e publica um artigo. visibilidade='public' vale para todas as
+    empresas; visibilidade='restricted' exige empresa_ids (uma ou mais empresas
+    que poderão ver o artigo; use para conteúdo com acessos, pastas etc.).
+    Obtenha ids de empresas via listar_empresas."""
+    body = {"title": titulo, "content": conteudo, "visibility": visibilidade,
+            "company_ids": empresa_ids or [], "is_faq": faq,
+            "summary": resumo, "tags": tags, "category_id": categoria_id}
+    sess = await _get_session(whatsapp_number)
+    return {"artigo": await _call(sess, "POST", "/knowledge/articles", "Falha ao criar artigo", json=body)}
+
+
+@mcp.tool
+async def editar_artigo(whatsapp_number: str, artigo_id: int, dados: dict) -> dict:
+    """Edita um artigo (envie só o que muda). 'dados': title, content, summary,
+    tags, is_faq, category_id, visibility ('public'|'restricted') e company_ids
+    (lista de ids; substitui as empresas atuais). Ao mudar para 'public' os
+    vínculos de empresa são removidos."""
+    sess = await _get_session(whatsapp_number)
+    return {"artigo": await _call(sess, "PUT", f"/knowledge/articles/{artigo_id}", "Falha ao editar artigo", json=dados)}
+
+
+@mcp.tool
+async def excluir_artigo(whatsapp_number: str, artigo_id: int, confirmar: bool = False) -> dict:
+    """EXCLUI DEFINITIVAMENTE um artigo e seus anexos. Exige confirmar=True."""
+    _confirmar(confirmar, f"excluir artigo #{artigo_id}")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "DELETE", f"/knowledge/articles/{artigo_id}", "Falha ao excluir artigo")
+
+
+@mcp.tool
+async def enviar_anexo_artigo(
+    whatsapp_number: str,
+    artigo_id: int,
+    nome_arquivo: str,
+    conteudo_base64: str,
+    content_type: str = "application/octet-stream",
+) -> dict:
+    """Anexa um arquivo (base64) a um artigo. Extensões: pdf, doc, docx, txt, png, jpg, jpeg, gif (até 10 MB)."""
+    try:
+        raw = base64.b64decode(conteudo_base64, validate=True)
+    except Exception:
+        raise ToolError("conteudo_base64 inválido.")
+    sess = await _get_session(whatsapp_number)
+    resp = await _api(
+        sess, "POST", f"/knowledge/articles/{artigo_id}/attachments",
+        files={"file": (nome_arquivo, raw, content_type)},
+    )
+    if resp.status_code not in (200, 201):
+        raise ToolError(_err(resp, "Falha ao enviar anexo"))
+    return resp.json()
+
+
+@mcp.tool
+async def baixar_anexo_artigo(whatsapp_number: str, artigo_id: int, anexo_id: int) -> dict:
+    """Baixa um anexo de artigo em base64 (limite de 5 MB)."""
+    sess = await _get_session(whatsapp_number)
+    resp = await _api(
+        sess, "GET", f"/knowledge/articles/{artigo_id}/attachments/{anexo_id}/download",
+        params={"token": sess["token"]},
+    )
+    if resp.status_code != 200:
+        raise ToolError(_err(resp, "Falha ao baixar anexo"))
+    if len(resp.content) > 5 * 1024 * 1024:
+        raise ToolError("Anexo maior que 5 MB; baixe pela interface web.")
+    return {
+        "content_type": resp.headers.get("content-type"),
+        "tamanho": len(resp.content),
+        "conteudo_base64": base64.b64encode(resp.content).decode(),
+    }
+
+
+@mcp.tool
+async def remover_anexo_artigo(whatsapp_number: str, artigo_id: int, anexo_id: int, confirmar: bool = False) -> dict:
+    """Remove um anexo de um artigo. Exige confirmar=True."""
+    _confirmar(confirmar, f"remover anexo #{anexo_id} do artigo #{artigo_id}")
+    sess = await _get_session(whatsapp_number)
+    return await _call(sess, "DELETE", f"/knowledge/articles/{artigo_id}/attachments/{anexo_id}",
+                       "Falha ao remover anexo")
+
+
 # --- Configurações ----------------------------------------------------------
 
 @mcp.tool

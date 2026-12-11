@@ -60,3 +60,5 @@ build/
 *.backup
 *.backup.*
 backend/.venv_check/
+kb_files/
+backend/kb_files/

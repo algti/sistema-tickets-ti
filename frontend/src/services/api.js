@@ -260,6 +260,15 @@ export const settingsService = {
     authAPI.post('/settings/test-email', data)
 };
 
+// Ticket Templates API
+export const templatesService = {
+  getTemplates: (params) => authAPI.get('/templates/', { params }),
+  getTemplate: (id) => authAPI.get(`/templates/${id}`),
+  createTemplate: (data) => authAPI.post('/templates/', data),
+  updateTemplate: (id, data) => authAPI.put(`/templates/${id}`, data),
+  deleteTemplate: (id) => authAPI.delete(`/templates/${id}`)
+};
+
 // Knowledge Base API
 export const knowledgeService = {
   getArticles: (params) => authAPI.get('/knowledge/articles', { params }),
@@ -269,7 +278,17 @@ export const knowledgeService = {
   deleteArticle: (id) => authAPI.delete(`/knowledge/articles/${id}`),
   searchArticles: (query) => authAPI.get('/knowledge/search', { params: { q: query } }),
   getFAQ: () => authAPI.get('/knowledge/faq'),
-  rateArticle: (id, rating) => authAPI.post(`/knowledge/articles/${id}/rate`, { rating })
+  uploadAttachment: (id, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return authAPI.post(`/knowledge/articles/${id}/attachments`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
+  },
+  deleteAttachment: (id, attachmentId) =>
+    authAPI.delete(`/knowledge/articles/${id}/attachments/${attachmentId}`),
+  attachmentUrl: (id, attachmentId) =>
+    `${authAPI.defaults.baseURL}/knowledge/articles/${id}/attachments/${attachmentId}/download?token=${localStorage.getItem('token')}`
 };
 
 // Assets API
@@ -285,17 +304,7 @@ export const assetsService = {
   getAsset: (id) => authAPI.get(`/assets/${id}`),
   createAsset: (data) => authAPI.post('/assets', data),
   updateAsset: (id, data) => authAPI.put(`/assets/${id}`, data),
-  deleteAsset: (id) => authAPI.delete(`/assets/${id}`),
-  
-  // Maintenance
-  getMaintenance: (assetId) => authAPI.get(`/assets/${assetId}/maintenance`),
-  createMaintenance: (assetId, data) => authAPI.post(`/assets/${assetId}/maintenance`, data),
-  updateMaintenance: (assetId, maintenanceId, data) => authAPI.put(`/assets/${assetId}/maintenance/${maintenanceId}`, data),
-  deleteMaintenance: (assetId, maintenanceId) => authAPI.delete(`/assets/${assetId}/maintenance/${maintenanceId}`),
-  
-  // Reports
-  getWarrantyReport: () => authAPI.get('/assets/reports/warranty'),
-  getMaintenanceReport: () => authAPI.get('/assets/reports/maintenance')
+  deleteAsset: (id) => authAPI.delete(`/assets/${id}`)
 };
 
 // Export individual APIs for easier imports

@@ -129,7 +129,7 @@ async def update_profile(
         update_data = profile_data.dict(exclude_unset=True)
         
         # Update allowed fields for profile (exclude role and is_active for self-update)
-        allowed_fields = ['email', 'full_name', 'department', 'phone']
+        allowed_fields = ['email', 'full_name', 'department', 'phone', 'whatsapp_number']
         updated_fields = []
         
         for field, value in update_data.items():
@@ -152,14 +152,13 @@ async def update_profile(
             "updated_fields": updated_fields,
             "user": {
                 "id": user.id,
-                "username": user.username,
                 "email": user.email,
                 "full_name": user.full_name,
                 "department": user.department,
                 "phone": user.phone,
+                "whatsapp_number": user.whatsapp_number,
                 "role": user.role.value if hasattr(user.role, 'value') else str(user.role),
                 "is_active": user.is_active,
-                "is_ldap_user": user.is_ldap_user,
                 "created_at": user.created_at.isoformat() if user.created_at else None
             }
         }
@@ -275,6 +274,8 @@ async def create_user(
         full_name=user.full_name,
         department=user.department,
         phone=user.phone,
+        whatsapp_number=user.whatsapp_number,
+        company_id=user.company_id,
         role=user.role,
         is_active=True
     )

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ticketsAPI, categoriesAPI } from '../services/api';
+import { ticketsAPI, categoriesAPI, templatesService } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 
@@ -18,9 +18,15 @@ function CreateTicket() {
   });
   const [files, setFiles] = useState([]);
   const [technicians, setTechnicians] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [selectedTemplate, setSelectedTemplate] = useState(null);
+  const [templateValues, setTemplateValues] = useState({});
 
   useEffect(() => {
     fetchCategories();
+    templatesService.getTemplates()
+      .then((response) => setTemplates(response.data.filter((t) => t.is_active)))
+      .catch(() => setTemplates([]));
     if (user?.role?.toLowerCase() === 'admin' || user?.role?.toLowerCase() === 'technician') {
       fetchTechnicians();
     }
@@ -44,6 +50,23 @@ function CreateTicket() {
     }
   };
 
+  const handleTemplateChange = (templateId) => {
+    const template = templates.find((t) => String(t.id) === templateId) || null;
+    setSelectedTemplate(template);
+    setTemplateValues({});
+    if (template?.category_id) {
+      setFormData((prev) => ({ ...prev, category_id: String(template.category_id) }));
+    }
+  };
+
+  const buildDescription = () => {
+    if (!selectedTemplate || selectedTemplate.fields.length === 0) return formData.description;
+    const answers = selectedTemplate.fields
+      .map((f) => `${f.name}: ${templateValues[f.name] || '-'}`)
+      .join('\n');
+    return `[Template: ${selectedTemplate.name}]\n${answers}\n\n${formData.description}`;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -52,6 +75,7 @@ function CreateTicket() {
       // Create ticket
       const ticketData = {
         ...formData,
+        description: buildDescription(),
         category_id: formData.category_id ? parseInt(formData.category_id) : null,
         assigned_to_id: formData.assigned_to ? parseInt(formData.assigned_to) : null
       };
@@ -123,6 +147,65 @@ function CreateTicket() {
       {/* Form */}
       <div className="card">
         <form onSubmit={handleSubmit} className="p-6 space-y-6">
+          {/* Template */}
+          {templates.length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-secondary mb-2">
+                Usar template (opcional)
+              </label>
+              <select
+                value={selectedTemplate ? selectedTemplate.id : ''}
+                onChange={(e) => handleTemplateChange(e.target.value)}
+                className="input-field"
+              >
+                <option value="">Sem template</option>
+                {templates.map((template) => (
+                  <option key={template.id} value={template.id}>{template.name}</option>
+                ))}
+              </select>
+              {selectedTemplate?.description && (
+                <p className="text-xs text-muted mt-1">{selectedTemplate.description}</p>
+              )}
+            </div>
+          )}
+
+          {selectedTemplate && selectedTemplate.fields.map((field) => (
+            <div key={field.name}>
+              <label className="block text-sm font-medium text-secondary mb-2">
+                {field.name}{field.required ? ' *' : ''}
+              </label>
+              {field.type === 'textarea' ? (
+                <textarea
+                  rows={3}
+                  required={field.required}
+                  value={templateValues[field.name] || ''}
+                  onChange={(e) => setTemplateValues({ ...templateValues, [field.name]: e.target.value })}
+                  className="input-field"
+                />
+              ) : field.type === 'select' ? (
+                <select
+                  required={field.required}
+                  value={templateValues[field.name] || ''}
+                  onChange={(e) => setTemplateValues({ ...templateValues, [field.name]: e.target.value })}
+                  className="input-field"
+                >
+                  <option value="">Selecione</option>
+                  {field.options.map((option) => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  required={field.required}
+                  value={templateValues[field.name] || ''}
+                  onChange={(e) => setTemplateValues({ ...templateValues, [field.name]: e.target.value })}
+                  className="input-field"
+                />
+              )}
+            </div>
+          ))}
+
           {/* Title */}
           <div>
             <label className="block text-sm font-medium text-secondary mb-2">

@@ -321,3 +321,74 @@ class LoginAudit(Base):
     
     # Relationships
     user = relationship("User", back_populates="login_audits")
+
+
+from sqlalchemy import Table
+
+knowledge_article_companies = Table(
+    "knowledge_article_companies",
+    Base.metadata,
+    Column("article_id", Integer, ForeignKey("knowledge_articles.id", ondelete="CASCADE"), primary_key=True),
+    Column("company_id", Integer, ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class KnowledgeArticle(Base):
+    __tablename__ = "knowledge_articles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False, index=True)
+    content = Column(Text, nullable=False)
+    summary = Column(Text)
+    tags = Column(String(500))
+    is_faq = Column(Boolean, default=False)
+    visibility = Column(String(20), nullable=False, default="public", index=True)  # public | restricted
+    views_count = Column(Integer, default=0)
+
+    category_id = Column(Integer, ForeignKey("categories.id"), nullable=True, index=True)
+    author_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, onupdate=func.now())
+
+    category = relationship("Category")
+    author = relationship("User")
+    companies = relationship("Company", secondary=knowledge_article_companies)
+    attachments = relationship("KnowledgeAttachment", back_populates="article", cascade="all, delete-orphan")
+
+
+class KnowledgeAttachment(Base):
+    __tablename__ = "knowledge_attachments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    filename = Column(String(255), nullable=False)
+    original_filename = Column(String(255), nullable=False)
+    file_path = Column(String(500), nullable=False)
+    file_size = Column(Integer, nullable=False)
+    content_type = Column(String(100))
+
+    article_id = Column(Integer, ForeignKey("knowledge_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    uploaded_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, server_default=func.now())
+
+    article = relationship("KnowledgeArticle", back_populates="attachments")
+    uploaded_by = relationship("User")
+
+
+class TicketTemplate(Base):
+    __tablename__ = "ticket_templates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, index=True)
+    description = Column(Text)
+    fields = Column(Text, nullable=False, default="[]")  # JSON: [{name, type, required, options}]
+    is_active = Column(Boolean, default=True)
+
+    category_id = Column(Integer, ForeignKey("categories.id"), nullable=True, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, onupdate=func.now())
+
+    category = relationship("Category")
+    created_by = relationship("User")
